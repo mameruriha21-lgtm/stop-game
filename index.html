@@ -1,0 +1,407 @@
+
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#151515">
+<title>◯秒で止めろ！</title>
+
+<style>
+:root { --neon: #ffb52e; }
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 20px 12px;
+  background: #151515;
+  color: var(--neon);
+  font-family: monospace;
+  text-align: center;
+}
+
+h1 {
+  font-size: 30px;
+  text-shadow: 0 0 12px var(--neon);
+}
+
+.panel {
+  background: #080808;
+  border: 2px solid var(--neon);
+  border-radius: 12px;
+  padding: 20px 12px;
+  max-width: 600px;
+  margin: 20px auto;
+  box-shadow: 0 0 15px var(--neon);
+}
+
+.timer {
+  font-size: clamp(48px, 14vw, 76px);
+  font-weight: bold;
+  color: var(--neon);
+  text-shadow: 0 0 12px var(--neon);
+  margin: 25px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+input {
+  padding: 10px;
+  font-size: 20px;
+  background: #222;
+  color: var(--neon);
+  border: 1px solid var(--neon);
+  border-radius: 6px;
+}
+
+input[type="color"] {
+  width: 65px;
+  height: 45px;
+  padding: 3px;
+  cursor: pointer;
+}
+
+button {
+  padding: 14px 20px;
+  margin: 7px;
+  font-size: 17px;
+  font-weight: bold;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.start { background: #168b45; color: white; }
+.stop { background: #c52c2c; color: white; }
+.option { background: #444; color: white; }
+.delete { background: #a51f1f; color: white; }
+
+button:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+
+.result {
+  color: white;
+  font-size: 19px;
+  margin: 20px 0;
+  min-height: 28px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  color: white;
+  font-size: 13px;
+}
+
+th, td {
+  padding: 10px 5px;
+  border-bottom: 1px solid #555;
+}
+
+th { color: var(--neon); }
+
+.table-wrap { overflow-x: auto; }
+
+h2 {
+  border-bottom: 1px solid var(--neon);
+  padding-bottom: 10px;
+}
+
+.small { color: #aaa; font-size: 12px; }
+
+.hidden-time { visibility: hidden; }
+
+</style>
+</head>
+
+<body>
+
+<h1>◯秒で止めろ！</h1>
+<p>STOP THE TIMER</p>
+
+<div class="panel">
+<h2>GAME SETTINGS</h2>
+
+<p>目標タイム（秒）</p>
+<input id="target" type="number"
+value="10" min="0.01" max="3600" step="0.01">
+
+<p>ネオンカラーを自由に変更</p>
+<input id="color" type="color" value="#ffb52e">
+
+<div class="timer" id="timer">00.00</div>
+
+<button class="option" id="hide">
+計測中はタイムを隠す：OFF
+</button>
+
+<br>
+
+<button class="start" id="start">START</button>
+<button class="stop" id="stop" disabled>STOP!!</button>
+
+<div class="result" id="result">READY...</div>
+</div>
+
+<div class="panel">
+<h2>BEST SCORE</h2>
+<div class="timer" id="best">--.--</div>
+<p id="bestInfo">まだ記録がありません</p>
+</div>
+
+<div class="panel">
+<h2>RANKING TOP 10</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>順位</th>
+<th>タイム</th>
+<th>目標</th>
+<th>誤差</th>
+</tr>
+</thead>
+<tbody id="ranking"></tbody>
+</table>
+</div>
+</div>
+
+<div class="panel">
+<h2>PLAY HISTORY</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>日時</th>
+<th>タイム</th>
+<th>目標</th>
+<th>誤差</th>
+</tr>
+</thead>
+<tbody id="history"></tbody>
+</table>
+</div>
+<button class="delete" id="delete">履歴削除</button>
+</div>
+
+<p class="small">YOUR TIME IS IMPORTANT.</p>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let state = "ready";
+let startTime = 0;
+let animation = null;
+let countdownToken = 0;
+let currentTarget = 10;
+let hideDuringRun = false;
+
+let records = [];
+
+try {
+  const saved = JSON.parse(
+    localStorage.getItem("stopRecords") || "[]"
+  );
+  if (Array.isArray(saved)) records = saved;
+} catch {
+  records = [];
+}
+
+function save() {
+  try {
+    localStorage.setItem(
+      "stopRecords",
+      JSON.stringify(records)
+    );
+  } catch {
+    $("result").textContent = "保存できませんでした";
+  }
+}
+
+function formatTime(value) {
+  return Number(value).toFixed(2);
+}
+
+function render() {
+  const sorted = [...records].sort(
+    (a, b) => a.diff - b.diff
+  );
+
+  if (sorted.length) {
+    const best = sorted[0];
+    $("best").textContent = formatTime(best.time);
+    $("bestInfo").textContent =
+      "目標 " + formatTime(best.target) +
+      "秒 / 誤差 " + formatTime(best.diff) + "秒";
+  } else {
+    $("best").textContent = "--.--";
+    $("bestInfo").textContent = "まだ記録がありません";
+  }
+
+  $("ranking").innerHTML = sorted.slice(0, 10)
+    .map((r, i) => `
+      <tr>
+        <td>${i + 1}位</td>
+        <td>${formatTime(r.time)}</td>
+        <td>${formatTime(r.target)}</td>
+        <td>${formatTime(r.diff)}</td>
+      </tr>
+    `).join("") ||
+    '<tr><td colspan="4">記録なし</td></tr>';
+
+  $("history").innerHTML = [...records].reverse()
+    .map(r => `
+      <tr>
+        <td>${r.date}</td>
+        <td>${formatTime(r.time)}</td>
+        <td>${formatTime(r.target)}</td>
+        <td>${formatTime(r.diff)}</td>
+      </tr>
+    `).join("") ||
+    '<tr><td colspan="4">履歴はありません</td></tr>';
+
+  $("delete").style.display =
+    records.length ? "inline-block" : "none";
+}
+
+function updateTimer() {
+  if (state !== "running") return;
+
+  const elapsed =
+    (performance.now() - startTime) / 1000;
+
+  $("timer").textContent = formatTime(elapsed);
+  animation = requestAnimationFrame(updateTimer);
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function setButtons() {
+  const busy = state !== "ready";
+
+  $("start").disabled = busy;
+  $("stop").disabled = state !== "running";
+  $("target").disabled = busy;
+  $("hide").disabled = busy;
+}
+
+async function startGame() {
+  if (state !== "ready") return;
+
+  const target = Number($("target").value);
+
+  if (!Number.isFinite(target) ||
+      target <= 0 || target > 3600) {
+    $("result").textContent =
+      "0.01～3600秒で入力してください";
+    return;
+  }
+
+  currentTarget = target;
+  state = "countdown";
+
+  const token = ++countdownToken;
+
+  setButtons();
+  $("timer").classList.remove("hidden-time");
+
+  for (let i = 3; i >= 1; i--) {
+    if (token !== countdownToken) return;
+
+    $("timer").textContent = i;
+    $("result").textContent = "GET READY...";
+    await sleep(1000);
+  }
+
+  if (token !== countdownToken) return;
+
+  $("timer").textContent = "GO!";
+  $("result").textContent = "計測開始！！";
+  await sleep(500);
+
+  if (token !== countdownToken) return;
+
+  startTime = performance.now();
+  state = "running";
+
+  $("timer").classList.toggle(
+    "hidden-time", hideDuringRun
+  );
+
+  setButtons();
+  updateTimer();
+}
+
+function stopGame() {
+  if (state !== "running") return;
+
+  const elapsed =
+    (performance.now() - startTime) / 1000;
+
+  state = "ready";
+  cancelAnimationFrame(animation);
+
+  const diff = Math.abs(elapsed - currentTarget);
+
+  $("timer").classList.remove("hidden-time");
+  $("timer").textContent = formatTime(elapsed);
+
+  $("result").textContent =
+    diff < 0.005
+      ? "PERFECT!!"
+      : "目標との差：" + formatTime(diff) + "秒！";
+
+  records.push({
+    time: elapsed,
+    target: currentTarget,
+    diff: diff,
+    date: new Date().toLocaleString("ja-JP")
+  });
+
+  save();
+  render();
+  setButtons();
+}
+
+$("start").addEventListener("click", startGame);
+$("stop").addEventListener("click", stopGame);
+
+$("color").addEventListener("input", () => {
+  document.documentElement.style.setProperty(
+    "--neon", $("color").value
+  );
+});
+
+$("hide").addEventListener("click", () => {
+  hideDuringRun = !hideDuringRun;
+
+  $("hide").textContent =
+    "計測中はタイムを隠す：" +
+    (hideDuringRun ? "ON" : "OFF");
+});
+
+$("delete").addEventListener("click", () => {
+  if (!records.length) return;
+
+  if (confirm(
+    "履歴・ランキング・ベストスコアを削除しますか？"
+  )) {
+    records = [];
+    save();
+    render();
+    $("result").textContent = "履歴を削除しました";
+  }
+});
+
+render();
+setButtons();
+
+</script>
+</body>
+</html>
+
